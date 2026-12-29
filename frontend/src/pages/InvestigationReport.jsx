@@ -1,0 +1,372 @@
+import { Link, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import { graphApi, investigationApi } from '../lib/api.js';
+import { Badge } from '../components/ui/Badge.jsx';
+import { ObservationGraph } from '../components/ObservationGraph.jsx';
+import { formatDate, formatDuration, defangUrl, truncateId } from '../lib/utils.js';
+import {
+  AlertTriangle,
+  Clock,
+  Globe,
+  Network,
+  ArrowLeft,
+  Loader2
+} from 'lucide-react';
+
+function EvidencePanel({ title, status, children }) {
+  const variant = status === 'success' ? 'success' : status === 'partial' ? 'warning' : 'neutral';
+  return (
+    <article className="rounded-xl border border-neutral-200 bg-white p-4">
+      <div className="mb-4 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold text-neutral-900">{title}</h3><Badge variant={variant}>{status || 'not run'}</Badge></div>
+      <div className="space-y-2.5">{children}</div>
+    </article>
+  );
+}
+
+function DataPoint({ label, value }) {
+  return <div className="flex items-start justify-between gap-3 border-b border-neutral-100 pb-2 last:border-0 last:pb-0"><span className="text-xs text-neutral-500">{label}</span><span className="max-w-[65%] text-right text-xs font-medium text-neutral-800">{value ?? 'Not available'}</span></div>;
+}
+
+function SignalChips({ items, empty }) {
+  if (!items?.length) return <p className="pt-1 text-xs text-neutral-400">{empty}</p>;
+  return <div className="flex flex-wrap gap-1.5 pt-1">{items.map((item) => <span key={item} className="rounded-md border border-accent-200 bg-accent-50 px-2 py-1 text-[10px] font-medium text-neutral-800">{item}</span>)}</div>;
+}
+
+function moduleStatusVariant(status) {
+  if (status === 'success') return 'success';
+  if (status === 'partial' || status === 'error') return 'warning';
+  return 'neutral';
+}
+
+export function InvestigationReport() {
+  const { id } = useParams();
+
+  const { data: report, isLoading, error } = useQuery({
+    queryKey: ['investigation', id],
+    queryFn: () => investigationApi.getInvestigation(id),
+    enabled: !!id,
+  });
+  const observationId = report?.data?.observation_id;
+  const { data: graph, isLoading: graphLoading, error: graphError } = useQuery({
+    queryKey: ['graph-neighborhood', observationId],
+    queryFn: () => graphApi.observationNeighborhood(observationId),
+    enabled: Boolean(observationId),
+  });
+
+  if (isLoading) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center px-5 py-10">
+        <Loader2 className="w-8 h-8 animate-spin text-neutral-400" />
+      </div>
+    );
+  }
+
+  if (error || !report?.data) {
+    return (
+      <div className="p-8">
+        <div className="max-w-3xl mx-auto">
+          <div className="bg-red-50 border border-red-200 rounded-lg p-6">
+            <div className="flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-red-600" />
+              <div>
+                <h3 className="font-medium text-red-800">Investigation Not Found</h3>
+                <p className="text-sm text-red-600 mt-1">
+                  The investigation report could not be loaded.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const data = report.data;
+  const fusion = data.module_results?.multimodal_fusion;
+  const fusionClassification = fusion?.result?.classification;
+  const modules = data.module_results || {};
+  const graphIntelligence = data.graph_intelligence || {};
+  const urlOutput = modules.url?.result || {};
+  const htmlOutput = modules.html_nlp?.result || {};
+  const ocrOutput = modules.ocr?.result || {};
+  const urlClass = urlOutput.classification || {};
+  const htmlFeatures = htmlOutput.dom_features || {};
+  const formSignals = htmlFeatures.forms || [];
+  const urgencyCues = htmlOutput.nlp_signals?.urgency_cues || [];
+  const credentialKeywords = ocrOutput.extracted_credentials_keywords || [];
+  const availableModules = ['url', 'html_nlp', 'ocr', 'multimodal_fusion']
+    .filter((key) => ['success', 'partial'].includes(modules[key]?.status)).length;
+  return (
+      <div className="px-4 py-6 sm:px-8 sm:py-9">
+      <div className="mx-auto max-w-6xl space-y-6">
+        {/* Header */}
+        <div>
+          <Link to="/history" className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-[#126452] hover:text-[#0b493c]">
+            <ArrowLeft className="w-4 h-4" />
+            Back to History
+          </Link>
+          <div className="flex items-start justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-3"><h1 className="text-3xl font-semibold tracking-tight text-slate-950">Investigation report</h1><Badge variant="info">{availableModules} evidence checks completed</Badge></div>
+              <p className="mt-2 max-w-3xl break-all text-sm text-slate-600">
+                {data.input_type === 'url' ? defangUrl(data.input_value) : truncateId(data.input_value)}
+              </p>
+            </div>
+            <Badge variant={data.status === 'success' ? 'success' : 'warning'}>
+              {data.status === 'success' ? 'Report saved' : 'Needs review'}
+            </Badge>
+          </div>
+          <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-slate-500">
+            <span className="flex items-center gap-1">
+              <Clock className="w-4 h-4" />
+              {formatDate(data.created_at)}
+            </span>
+            <span className="flex items-center gap-1">
+              <Network className="w-4 h-4" />
+              {formatDuration(data.execution_metadata.total_runtime_ms)}
+            </span>
+          </div>
+        </div>
+
+        <section className="grid gap-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:grid-cols-[1.1fr_.9fr] sm:p-7">
+          <div><p className="text-xs font-semibold uppercase tracking-wider text-slate-500">Archive finding</p><p className="mt-2 text-2xl font-semibold capitalize text-slate-950">{data.observation_data?.label?.ground_truth?.normalized_label || 'Label not provided'}</p><p className="mt-2 max-w-lg text-sm leading-6 text-slate-600">This is the source dataset annotation. It is shown separately from the model’s baseline assessment.</p><p className="mt-4 text-sm text-slate-600">Target brand: <span className="font-medium text-slate-900">{data.observation_data?.label?.ground_truth?.target_brand || 'Not recorded'}</span></p></div>
+          <div className="rounded-xl bg-[#f4f7f5] p-4"><p className="text-xs font-semibold uppercase tracking-wider text-slate-500">What was available to check</p><div className="mt-3 flex flex-wrap gap-2">{[['Web page', data.observation_data?.availability?.has_html], ['Screenshot text', data.observation_data?.availability?.has_ocr], ['Screenshot', data.observation_data?.availability?.has_screenshot]].map(([name, present]) => <span key={name} className={`rounded-full px-3 py-1.5 text-xs font-medium ${present ? 'bg-white text-[#126452] ring-1 ring-[#d3e6df]' : 'bg-slate-100 text-slate-500'}`}>{name} · {present ? 'available' : 'not available'}</span>)}</div><p className="mt-3 text-xs leading-5 text-slate-500">Checks can only use artifacts present in the saved capture.</p></div>
+        </section>
+
+        <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Explore the graph neighborhood <span className="ml-2 font-normal text-slate-500">See how this record connects to related entities</span></summary><div className="mt-5">
+          <ObservationGraph graph={graph?.data} observationId={data.observation_id} isLoading={graphLoading} error={graphError} />
+        </div></details>
+
+        {/* Warnings */}
+        {data.warnings.length > 0 && (
+          <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 mb-6">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-5 h-5 text-yellow-600 flex-shrink-0 mt-0.5" />
+              <div className="flex-1">
+                <h3 className="font-medium text-yellow-800 mb-2">Warnings</h3>
+                <ul className="space-y-1">
+                  {data.warnings.map((warning, idx) => (
+                    <li key={idx} className="text-sm text-yellow-700">
+                      <span className="font-mono">[{warning.code}]</span> {warning.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Observation Data */}
+        {data.observation_data && (
+          <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-800">Web address and source details</summary>
+            <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <h3 className="text-sm font-medium text-neutral-600 mb-2">URL</h3>
+                <div className="flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-neutral-400" />
+                  <code className="max-w-full break-all text-sm font-mono text-neutral-700">
+                    {defangUrl(data.observation_data.url.raw)}
+                  </code>
+                </div>
+              </div>
+              <div>
+                <h3 className="text-sm font-medium text-neutral-600 mb-2">IP Address</h3>
+                <code className="text-sm font-mono text-neutral-700">
+                  {data.observation_data.network.ip || 'N/A'}
+                </code>
+              </div>
+              <div>
+                <h3 className="text-sm font-medium text-neutral-600 mb-2">ASN</h3>
+                <p className="text-sm text-neutral-700">
+                  {data.observation_data.network.asn_name || 'N/A'}
+                </p>
+              </div>
+            </div>
+          </details>
+        )}
+
+        <section className="mb-6 rounded-2xl border border-neutral-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-neutral-100 px-5 py-5 sm:px-6">
+            <div><p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-primary-700">Investigation notes</p><h2 className="mt-1 text-lg font-semibold text-neutral-900">Signals found in the captured evidence</h2><p className="mt-1 text-sm text-neutral-500">Review each observation with its module status; empty evidence can mean the archive artifact was unavailable.</p></div>
+            <Badge variant="info">{availableModules} modules produced usable output</Badge>
+          </div>
+          <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3 sm:p-5">
+            <EvidencePanel title="URL structure" status={modules.url?.status}>
+              <DataPoint label="Baseline result" value={urlClass.verdict || 'No verdict returned'} />
+              <DataPoint label="Heuristic score" value={typeof urlClass.confidence_score === 'number' ? `${(urlClass.confidence_score * 100).toFixed(1)}%` : 'Not available'} />
+              <DataPoint label="Host uses IP address" value={urlOutput.features?.has_ip_in_host == null ? 'Not measured' : urlOutput.features.has_ip_in_host ? 'Yes' : 'No'} />
+              <DataPoint label="HTTPS in captured URL" value={urlOutput.features?.has_https == null ? 'Not measured' : urlOutput.features.has_https ? 'Yes' : 'No'} />
+              <SignalChips items={urlClass.top_risk_factors || []} empty="No top risk factors returned." />
+            </EvidencePanel>
+
+            <EvidencePanel title="Page structure" status={modules.html_nlp?.status}>
+              <DataPoint label="Page title" value={htmlFeatures.title || 'Not captured'} />
+              <DataPoint label="Forms / password forms" value={htmlFeatures.form_action_count == null ? 'Not measured' : `${htmlFeatures.form_action_count} / ${formSignals.filter((form) => form.has_password_input).length}`} />
+              <DataPoint label="External form actions" value={formSignals.filter((form) => form.is_action_external).length} />
+              <DataPoint label="External links ratio" value={typeof htmlFeatures.external_links_ratio === 'number' ? `${(htmlFeatures.external_links_ratio * 100).toFixed(0)}%` : 'Not measured'} />
+              <SignalChips items={urgencyCues} empty="No urgency cues returned." />
+            </EvidencePanel>
+
+            <EvidencePanel title="Text extraction" status={modules.ocr?.status}>
+              <DataPoint label="Characters read" value={ocrOutput.text_character_count ?? 'Not available'} />
+              <DataPoint label="Extraction source" value={ocrOutput.source || 'No text source'} />
+              <DataPoint label="Mean OCR confidence" value={typeof ocrOutput.confidence_mean === 'number' ? `${(ocrOutput.confidence_mean * 100).toFixed(0)}%` : 'Not measured'} />
+              <SignalChips items={credentialKeywords} empty="No credential keywords returned." />
+              {ocrOutput.extracted_text_raw && <details className="mt-3"><summary className="cursor-pointer text-xs font-semibold text-primary-700">Inspect extracted text</summary><pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg bg-neutral-50 p-3 text-[11px] text-neutral-700">{ocrOutput.extracted_text_raw}</pre></details>}
+            </EvidencePanel>
+
+            <EvidencePanel title="Combined baseline" status={fusion?.status}>
+              <DataPoint label="Baseline assessment" value={fusionClassification?.verdict?.replace('_', ' ') || (fusion?.result?.insufficient_evidence ? 'Insufficient evidence' : 'No combined score')} />
+              <DataPoint label="Score" value={typeof fusionClassification?.confidence_score === 'number' ? `${(fusionClassification.confidence_score * 100).toFixed(1)}% · uncalibrated` : 'Not produced'} />
+              <DataPoint label="Score inputs" value={fusion?.result?.active_modalities?.join(', ') || 'None'} />
+              <SignalChips items={(fusion?.result?.evidence_summary || []).map((item) => `${item.modality}: ${item.observed_signal}`)} empty="No modality evidence was combined." />
+            </EvidencePanel>
+
+          </div>
+        </section>
+
+        {/* Related Observations */}
+        <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <div className="px-6 py-4 border-b border-neutral-200">
+            <h2 className="text-lg font-semibold text-neutral-900">Related pages and campaign clues <span className="ml-1 text-sm font-normal text-slate-500">({data.related_observations?.length || 0})</span></h2>
+          </div>
+          {(data.related_observations?.length || 0) === 0 ? (
+            <div className="p-6 text-center text-neutral-500">
+              No related observations found
+            </div>
+          ) : (
+            <div className="divide-y divide-neutral-200">
+              {data.related_observations.map((related, idx) => (
+                <div key={idx} className="px-4 py-4 sm:px-6">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-center gap-2">
+                        <code className="break-all text-xs font-mono text-neutral-600 sm:text-sm">
+                          {truncateId(related.observation_id, 20)}
+                        </code>
+                        <Badge className="shrink-0" variant="info">{(related.relationship_type || 'related').replaceAll('_', ' ')}</Badge>
+                      </div>
+                      <p className="text-sm text-neutral-600">{related.explanation}</p>
+                    </div>
+                    <div className="flex shrink-0 items-baseline gap-1.5 text-right sm:ml-4 sm:block">
+                      <p className="text-sm font-medium text-neutral-900">
+                        {(related.similarity_score * 100).toFixed(1)}%
+                      </p>
+                      <p className="text-xs text-neutral-500">similarity</p>
+                    </div>
+                  </div>
+                  {related.brand && (
+                    <p className="text-sm text-neutral-500">Brand: {related.brand}</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Graph Intelligence */}
+        <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Community and graph analysis details</summary><div className="mt-5 bg-white rounded-lg border border-neutral-200 mb-6">
+          <div className="px-6 py-4 border-b border-neutral-200">
+            <h2 className="text-lg font-semibold text-neutral-900">Graph Intelligence</h2>
+          </div>
+          <div className="p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Community */}
+            <div>
+              <h3 className="text-sm font-medium text-neutral-600 mb-2">Community</h3>
+              {graphIntelligence.community ? (
+                <div>
+                  <p className="text-sm text-neutral-700">
+                    {graphIntelligence.community.cluster_size} observations · {graphIntelligence.community.edge_count} links
+                  </p>
+                  <p className="text-sm text-neutral-500">
+                    {graphIntelligence.community.algorithm} · {graphIntelligence.community.explanation}
+                  </p>
+                </div>
+              ) : (
+                <p className="text-sm text-neutral-500">No scored similarity community for this observation.</p>
+              )}
+            </div>
+            {/* Entity Ranking */}
+            <div>
+              <h3 className="text-sm font-medium text-neutral-600 mb-2">Entity Ranking</h3>
+              {graphIntelligence.entity_ranking ? (
+                <p className="text-sm text-neutral-700">
+                  {graphIntelligence.entity_ranking.explanation}
+                </p>
+              ) : (
+                <p className="text-sm text-neutral-500">PageRank needs at least one scored similarity link.</p>
+              )}
+            </div>
+            {/* Temporal */}
+            <div>
+              <h3 className="text-sm font-medium text-neutral-600 mb-2">Temporal Analysis</h3>
+              {graphIntelligence.temporal_analysis ? (
+                <div>
+                  <p className="text-sm text-neutral-700">
+                    Week {graphIntelligence.temporal_analysis.time_bucket}
+                  </p>
+                  <p className="mt-1 text-xs text-neutral-500">
+                    {graphIntelligence.temporal_analysis.observations_in_window} captures within ±{graphIntelligence.temporal_analysis.window_days} days
+                  </p>
+                  <Badge variant={graphIntelligence.temporal_analysis.is_burst ? 'warning' : 'neutral'}>
+                    {graphIntelligence.temporal_analysis.is_burst ? 'Burst threshold met' : 'No burst threshold met'}
+                  </Badge>
+                  <p className="mt-1 text-xs text-neutral-500">{graphIntelligence.temporal_analysis.explanation}</p>
+                </div>
+              ) : (
+                <p className="text-sm text-neutral-500">No valid capture timestamp is indexed for this observation.</p>
+              )}
+            </div>
+          </div>
+        </div></details>
+
+        {data.module_results?.graph_persistence && (
+          <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Graph storage status</summary><div className="mt-4 bg-white rounded-lg border border-neutral-200 mb-6">
+            <div className="px-6 py-4 border-b border-neutral-200">
+              <h2 className="text-lg font-semibold text-neutral-900">Graph Update</h2>
+            </div>
+            <div className="p-6 flex flex-wrap items-center gap-3 text-sm text-neutral-700">
+              <Badge variant={moduleStatusVariant(data.module_results.graph_persistence.status)}>
+                {data.module_results.graph_persistence.status}
+              </Badge>
+              {data.module_results.graph_persistence.nodes_merged != null && (
+                <span>{data.module_results.graph_persistence.nodes_merged} nodes and {data.module_results.graph_persistence.relationships_merged} relationships merged</span>
+              )}
+            </div>
+          </div></details>
+        )}
+
+        {/* Execution Metadata */}
+        <details className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"><summary className="cursor-pointer text-sm font-semibold text-slate-800">Technical run details</summary><div className="mt-4 bg-white rounded-lg border border-neutral-200">
+          <div className="px-6 py-4 border-b border-neutral-200">
+            <h2 className="text-lg font-semibold text-neutral-900">Execution Metadata</h2>
+          </div>
+          <div className="p-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div>
+                <h3 className="text-sm font-medium text-neutral-600 mb-2">Algorithm Versions</h3>
+                <div className="space-y-1 text-sm text-neutral-700">
+                  <p>Similarity: {data.algorithm_versions.similarity}</p>
+                  <p>Community Detection: {data.algorithm_versions.community_detection}</p>
+                  <p>Entity Ranking: {data.algorithm_versions.entity_ranking}</p>
+                  <p>Temporal Analysis: {data.algorithm_versions.temporal_analysis || 'time_window_1.0'}</p>
+                </div>
+              </div>
+              <div>
+                <h3 className="text-sm font-medium text-neutral-600 mb-2">Stage Runtime</h3>
+                <div className="space-y-1 text-sm text-neutral-700">
+                  {Object.entries(data.execution_metadata.stages).map(([stage, time]) => (
+                    <p key={stage}>
+                  {stage}: {formatDuration(time)}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div></details>
+      </div>
+    </div>
+  );
+}

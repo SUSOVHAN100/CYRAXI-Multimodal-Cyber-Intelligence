@@ -1,0 +1,8 @@
+# URL and HTML/NLP emit the current baseline scores; OCR is supporting evidence.
+weights:
+  url: 0.30
+  html_nlp: 0.25
+
+thresholds:
+  phishing_verdict_threshold: 0.70
+  suspicious_verdict_threshold: 0.45
